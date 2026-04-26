@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Фенек Платформер</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+
+        .game-container {
+            position: relative;
+            border: 4px solid #fff;
+            border-radius: 10px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #87CEEB, #E0F6FF);
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            font-size: 20px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            z-index: 10;
+        }
+
+        .restart-btn {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 15px 30px;
+            font-size: 24px;
+            background: #ff6b6b;
+            color: white;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            display: none;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+            transition: all 0.3s;
+        }
+
+        .restart-btn:hover {
+            background: #ff5252;
+            transform: translate(-50%, -50%) scale(1.05);
+        }
+
+        .game-over-text {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 48px;
+            font-weight: bold;
+            text-shadow: 3px 3px 6px rgba(0,0,0,0.5);
+            display: none;
+            z-index: 9;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="800" height="500"></canvas>
+        <div class="ui-overlay">
+            <div>Счёт: <span id="score">0</span></div>
+            <div>Звёзды: <span id="stars">0</span>/5</div>
+        </div>
+        <div class="game-over-text" id="gameOverText">ИГРА ОКОНЧЕНА</div>
+        <button class="restart-btn" id="restartBtn">Рестарт</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const starsElement = document.getElementById('stars');
+        const restartBtn = document.getElementById('restartBtn');
+        const gameOverText = document.getElementById('gameOverText');
+
+        // Игровые константы
+        const GRAVITY = 0.6;
+        const JUMP_FORCE = -12;
+        const MOVE_SPEED = 5;
+
+        // Состояние игры
+        let gameState = {
+            score: 0,
+            starsCollected: 0,
+            isGameOver: false,
+            inSecretZone: false,
+            secretZoneTimer: 0
+        };
+
+        // Персонаж - фенек
+        let fennec = {
+            x: 50,
+            y: 300,
+            width: 40,
+            height: 30,
+            velocityX: 0,
+            velocityY: 0,
+            isJumping: false,
+            facingRight: true,
+            animationFrame: 0
+        };
+
+        // Платформы
+        let platforms = [
+            { x: 0, y: 450, width: 800, height: 50 }, // Земля
+            { x: 200, y: 350, width: 150, height: 20 },
+            { x: 400, y: 280, width: 120, height: 20 },
+            { x: 600, y: 200, width: 150, height: 20 },
+            { x: 100, y: 180, width: 100, height: 20 },
+            { x: 750, y: 350, width: 50, height: 20 }
+        ];
+
+        // Трубы с надписью "AI"
+        let pipes = [
+            { x: 300, y: 400, width: 60, height: 50, hasSecret: true },
+            { x: 550, y: 380, width: 60, height: 70, hasSecret: true }
+        ];
+
+        // Звёзды
+        let stars = [
+            { x: 250, y: 310, collected: false },
+            { x: 450, y: 240, collected: false },
+            { x: 650, y: 160, collected: false },
+            { x: 140, y: 140, collected: false },
+            { x: 770, y: 310, collected: false }
+        ];
+
+        // Враги
+        let enemies = [
+            { x: 400, y: 430, width: 30, height: 20, velocityX: 2, range: [350, 550] },
+            { x: 600, y: 180, width: 30, height: 20, velocityX: -2, range: [600, 720] }
+        ];
+
+        // Управление
+        let keys = {
+            left: false,
+            right: false,
+            up: false
+        };
+
+        // Обработчики событий
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
+            if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') {
+                if (!fennec.isJumping && !gameState.isGameOver) {
+                    fennec.velocityY = JUMP_FORCE;
+                    fennec.isJumping = true;
+                }
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
+            if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+        });
+
+        restartBtn.addEventListener('click', restartGame);
+
+        // Функция рестарта
+        function restartGame() {
+            gameState = {
+                score: 0,
+                starsCollected: 0,
+                isGameOver: false,
+                inSecretZone: false,
+                secretZoneTimer: 0
+            };
+
+            fennec = {
+                x: 50,
+                y: 300,
+                width: 40,
+                height: 30,
+                velocityX: 0,
+                velocityY: 0,
+                isJumping: false,
+                facingRight: true,
+                animationFrame: 0
+            };
+
+            stars.forEach(star => star.collected = false);
+            
+            enemies = [
+                { x: 400, y: 430, width: 30, height: 20, velocityX: 2, range: [350, 550] },
+                { x: 600, y: 180, width: 30, height: 20, velocityX: -2, range: [600, 720] }
+            ];
+
+            restartBtn.style.display = 'none';
+            gameOverText.style.display = 'none';
+            
+            updateUI();
+        }
+
+        // Обновление UI
+        function updateUI() {
+            scoreElement.textContent = gameState.score;
+            starsElement.textContent = gameState.starsCollected;
+        }
+
+        // Проверка столкновений
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width &&
+                   rect1.x + rect1.width > rect2.x &&
+                   rect1.y < rect2.y + rect2.height &&
+                   rect1.y + rect1.height > rect2.y;
+        }
+
+        // Отрисовка фенека
+        function drawFennec() {
+            ctx.save();
+            
+            if (!fennec.facingRight) {
+                ctx.translate(fennec.x + fennec.width, fennec.y);
+                ctx.scale(-1, 1);
+                ctx.translate(-fennec.x, -fennec.y);
+            }
+
+            const x = fennec.x;
+            const y = fennec.y;
+
+            // Тело (рыжее)
+            ctx.fillStyle = '#e67e22';
+            ctx.beginPath();
+            ctx.ellipse(x + 20, y + 15, 20, 12, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Голова
+            ctx.beginPath();
+            ctx.arc(x + 30, y + 10, 12, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Большие уши фенека
+            ctx.fillStyle = '#d35400';
+            ctx.beginPath();
+            ctx.moveTo(x + 25, y + 5);
+            ctx.lineTo(x + 20, y - 15);
+            ctx.lineTo(x + 30, y + 2);
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(x + 35, y + 5);
+            ctx.lineTo(x + 40, y - 15);
+            ctx.lineTo(x + 32, y + 2);
+            ctx.fill();
+
+            // Внутренняя часть ушей (светлее)
+            ctx.fillStyle = '#f39c12';
+            ctx.beginPath();
+            ctx.moveTo(x + 25, y + 5);
+            ctx.lineTo(x + 22, y - 8);
+            ctx.lineTo(x + 28, y + 3);
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(x + 35, y + 5);
+            ctx.lineTo(x + 38, y - 8);
+            ctx.lineTo(x + 34, y + 3);
+            ctx.fill();
+
+            // Глаза
+            ctx.fillStyle = '#2c3e50';
+            ctx.beginPath();
+            ctx.arc(x + 33, y + 8, 3, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Нос
+            ctx.fillStyle = '#2c3e50';
+            ctx.beginPath();
+            ctx.arc(x + 38, y + 12, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Хвост (пушистый)
+            ctx.fillStyle = '#e67e22';
+            ctx.beginPath();
+            ctx.ellipse(x + 5, y + 18, 8, 5, -0.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Кончик хвоста (белый)
+            ctx.fillStyle = '#ecf0f1';
+            ctx.beginPath();
+            ctx.arc(x + 2, y + 15, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Лапки
+            ctx.fillStyle = '#d35400';
+            if (fennec.isJumping) {
+                // Лапки поджаты в прыжке
+                ctx.beginPath();
+                ctx.arc(x + 15, y + 25, 4, 0, Math.PI * 2);
+                ctx.arc(x + 25, y + 25, 4, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                // Лапки на земле
+                const legOffset = Math.sin(gameState.animationFrame * 0.2) * 3;
+                ctx.beginPath();
+                ctx.arc(x + 15 + legOffset, y + 27, 4, 0, Math.PI * 2);
+                ctx.arc(x + 25 - legOffset, y + 27, 4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.restore();
+        }
+
+        // Отрисовка платформы
+        function drawPlatform(platform) {
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(platform.x, platform.y, platform.width, platform.height);
+            
+            // Трава сверху
+            ctx.fillStyle = '#228B22';
+            ctx.fillRect(platform.x, platform.y, platform.width, 5);
+        }
+
+        // Отрисовка трубы с надписью "AI"
+        function drawPipe(pipe) {
+            // Основная труба
+            ctx.fillStyle = '#27ae60';
+            ctx.fillRect(pipe.x, pipe.y, pipe.width, pipe.height);
+            
+            // Верхняя часть трубы
+            ctx.fillStyle = '#2ecc71';
+            ctx.fillRect(pipe.x - 5, pipe.y, pipe.width + 10, 15);
+            
+            // Обводка
+            ctx.strokeStyle = '#1e8449';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(pipe.x, pipe.y, pipe.width, pipe.height);
+            ctx.strokeRect(pipe.x - 5, pipe.y, pipe.width + 10, 15);
+            
+            // Надпись "AI"
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 20px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('AI', pipe.x + pipe.width / 2, pipe.y + pipe.height / 2 + 7);
+            
+            // Блик
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+            ctx.fillRect(pipe.x + 5, pipe.y + 5, 5, pipe.height - 10);
+        }
+
+        // Отрисовка звезды
+        function drawStar(star) {
+            if (star.collected) return;
+            
+            ctx.save();
+            ctx.translate(star.x, star.y);
+            
+            // Анимация вращения
+            const rotation = Date.now() * 0.002;
+            ctx.rotate(rotation);
+            
+            ctx.fillStyle = '#f1c40f';
+            ctx.beginPath();
+            for (let i = 0; i < 5; i++) {
+                ctx.lineTo(Math.cos((18 + i * 72) * Math.PI / 180) * 15, 
+                          -Math.sin((18 + i * 72) * Math.PI / 180) * 15);
+                ctx.lineTo(Math.cos((54 + i * 72) * Math.PI / 180) * 7, 
+                          -Math.sin((54 + i * 72) * Math.PI / 180) * 7);
+            }
+            ctx.closePath();
+            ctx.fill();
+            
+            // Блеск
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(3, -3, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.restore();
+        }
+
+        // Отрисовка врага
+        function drawEnemy(enemy) {
+            // Тело врага (темное существо)
+            ctx.fillStyle = '#34495e';
+            ctx.beginPath();
+            ctx.ellipse(enemy.x + enemy.width/2, enemy.y + enemy.height/2, 
+                       enemy.width/2, enemy.height/2, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Злые глаза
+            ctx.fillStyle = '#e74c3c';
+            ctx.beginPath();
+            ctx.arc(enemy.x + 10, enemy.y + 8, 4, 0, Math.PI * 2);
+            ctx.arc(enemy.x + 20, enemy.y + 8, 4, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Зрачки
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(enemy.x + 10, enemy.y + 8, 2, 0, Math.PI * 2);
+            ctx.arc(enemy.x + 20, enemy.y + 8, 2, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Шипы
+            ctx.fillStyle = '#2c3e50';
+            for (let i = 0; i < 5; i++) {
+                const spikeX = enemy.x + i * 6;
+                ctx.beginPath();
+                ctx.moveTo(spikeX, enemy.y);
+                ctx.lineTo(spikeX + 3, enemy.y - 8);
+                ctx.lineTo(spikeX + 6, enemy.y);
+                ctx.fill();
+            }
+        }
+
+        // Отрисовка секретной зоны
+        function drawSecretZone() {
+            if (!gameState.inSecretZone) return;
+            
+            ctx.fillStyle = 'rgba(147, 112, 219, 0.3)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 24px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('СЕКРЕТНАЯ ЗОНА!', canvas.width / 2, 50);
+        }
+
+        // Обновление логики игры
+        function update() {
+            if (gameState.isGameOver) return;
+
+            // Движение фенека
+            if (keys.left) {
+                fennec.velocityX = -MOVE_SPEED;
+                fennec.facingRight = false;
+            } else if (keys.right) {
+                fennec.velocityX = MOVE_SPEED;
+                fennec.facingRight = true;
+            } else {
+                fennec.velocityX *= 0.8;
+            }
+
+            // Гравитация
+            fennec.velocityY += GRAVITY;
+
+            // Применение скорости
+            fennec.x += fennec.velocityX;
+            fennec.y += fennec.velocityY;
+
+            // Ограничение по горизонтали
+            if (fennec.x < 0) fennec.x = 0;
+            if (fennec.x + fennec.width > canvas.width) fennec.x = canvas.width - fennec.width;
+
+            // Проверка платформ
+            fennec.isJumping = true;
+            platforms.forEach(platform => {
+                if (fennec.velocityY > 0 &&
+                    fennec.y + fennec.height <= platform.y + platform.height &&
+                    fennec.y + fennec.height + fennec.velocityY >= platform.y &&
+                    fennec.x + fennec.width > platform.x &&
+                    fennec.x < platform.x + platform.width) {
+                    fennec.y = platform.y - fennec.height;
+                    fennec.velocityY = 0;
+                    fennec.isJumping = false;
+                }
+            });
+
+            // Проверка труб (проваливание в секретные зоны)
+            pipes.forEach(pipe => {
+                if (checkCollision(fennec, pipe)) {
+                    gameState.inSecretZone = true;
+                    gameState.secretZoneTimer = 120; // 2 секунды при 60 FPS
+                    
+                    // Телепортация в случайное место
+                    fennec.x = Math.random() * (canvas.width - fennec.width);
+                    fennec.y = Math.random() * 200;
+                    fennec.velocityY = 0;
+                    
+                    // Бонусные очки за секретную зону
+                    gameState.score += 50;
+                }
+            });
+
+            // Таймер секретной зоны
+            if (gameState.inSecretZone) {
+                gameState.secretZoneTimer--;
+                if (gameState.secretZoneTimer <= 0) {
+                    gameState.inSecretZone = false;
+                }
+            }
+
+            // Сбор звёзд
+            stars.forEach(star => {
+                if (!star.collected &&
+                    fennec.x < star.x + 15 &&
+                    fennec.x + fennec.width > star.x - 15 &&
+                    fennec.y < star.y + 15 &&
+                    fennec.y + fennec.height > star.y - 15) {
+                    star.collected = true;
+                    gameState.starsCollected++;
+                    gameState.score += 100;
+                    
+                    // Победа при сборе всех звёзд
+                    if (gameState.starsCollected === stars.length) {
+                        gameState.score += 500;
+                        gameOverText.textContent = 'ПОБЕДА!';
+                        gameOverText.style.color = '#2ecc71';
+                        endGame();
+                    }
+                }
+            });
+
+            // Обновление врагов
+            enemies.forEach(enemy => {
+                enemy.x += enemy.velocityX;
+                
+                // Патрулирование
+                if (enemy.x <= enemy.range[0] || enemy.x + enemy.width >= enemy.range[1]) {
+                    enemy.velocityX *= -1;
+                }
+                
+                // Столкновение с врагом
+                if (checkCollision(fennec, enemy)) {
+                    gameState.isGameOver = true;
+                    endGame();
+                }
+            });
+
+            // Падение в пропасть
+            if (fennec.y > canvas.height) {
+                gameState.isGameOver = true;
+                endGame();
+            }
+
+            // Анимация
+            if (!fennec.isJumping && (keys.left || keys.right)) {
+                gameState.animationFrame++;
+            }
+
+            updateUI();
+        }
+
+        // Конец игры
+        function endGame() {
+            restartBtn.style.display = 'block';
+            gameOverText.style.display = 'block';
+        }
+
+        // Отрисовка
+        function draw() {
+            // Очистка
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Фон
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            gradient.addColorStop(0, '#87CEEB');
+            gradient.addColorStop(1, '#E0F6FF');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Облака
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.beginPath();
+            ctx.arc(100, 80, 30, 0, Math.PI * 2);
+            ctx.arc(140, 80, 40, 0, Math.PI * 2);
+            ctx.arc(180, 80, 30, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(500, 120, 25, 0, Math.PI * 2);
+            ctx.arc(535, 120, 35, 0, Math.PI * 2);
+            ctx.arc(570, 120, 25, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Платформы
+            platforms.forEach(drawPlatform);
+
+            // Трубы
+            pipes.forEach(drawPipe);
+
+            // Звёзды
+            stars.forEach(drawStar);
+
+            // Враги
+            enemies.forEach(drawEnemy);
+
+            // Фенек
+            drawFennec();
+
+            // Секретная зона
+            drawSecretZone();
+        }
+
+        // Игровой цикл
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Запуск игры
+        gameLoop();
+    </script>
+</body>
+</html>
